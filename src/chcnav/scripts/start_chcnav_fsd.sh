@@ -3,7 +3,7 @@
 #
 # 链路（与已在设备跑通的 demo_1 一致，RS232 / USB 转串口）：
 #   CGI-410 --串口--> HcMsgParserLaunchNode --/chcnav/hc_sentence--> HcCgiProtocolProcessNode
-#           --/chcnav/devpvt--> ChcnavFsdBridge --/chcnav/odometry + /chcnav/velocity--> WUTA-FSD
+#           --/chcnav/devpvt--> ChcnavFsdBridge --/chcnav/odometry + /chcnav/velocity + /chcnav/gnss_status--> WUTA-FSD
 #
 # 参数来源：命令行 > config/chcnav_fsd_bridge.yaml > 本脚本内置默认
 #

@@ -12,6 +12,7 @@ from geometry_msgs.msg import TwistStamped
 from msg_interfaces.msg import Hcinspvatzcb
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
+from std_msgs.msg import UInt8
 
 
 @pytest.fixture(scope='module')
@@ -22,16 +23,18 @@ def bridge():
     rclpy.init(context=context)
     node = rclpy.create_node('bridge_velocity_test_{}'.format(os.getpid()), context=context)
     executor = SingleThreadedExecutor(context=context)
-    received = {'odom': [], 'velocity': []}
+    received = {'odom': [], 'velocity': [], 'status': []}
     pub = node.create_publisher(Hcinspvatzcb, root + '/input', 10)
     node.create_subscription(Odometry, root + '/odom', received['odom'].append, 10)
     node.create_subscription(TwistStamped, root + '/velocity', received['velocity'].append, 10)
+    node.create_subscription(UInt8, root + '/status', received['status'].append, 10)
     binary = Path(get_package_prefix('chcnav')) / 'lib/chcnav/ChcnavFsdBridge'
     process = subprocess.Popen([
         str(binary), '--ros-args', '-r', '__node:=bridge_velocity_under_test',
         '-r', '/chcnav/devpvt:=' + root + '/input',
         '-r', '/chcnav/odometry:=' + root + '/odom',
         '-r', '/chcnav/velocity:=' + root + '/velocity',
+        '-r', '/chcnav/gnss_status:=' + root + '/status',
     ])
     try:
         deadline = time.monotonic() + 12.0
@@ -141,5 +144,60 @@ def test_nonfinite_measurements_do_not_publish(bridge, field, tag):
     while time.monotonic() < deadline:
         pub.publish(msg)
         rclpy.spin_once(node, executor=executor, timeout_sec=0.02)
-    for topic in received.values():
-        assert not any(x.header.stamp == msg.header.stamp for x in topic)
+    for topic in ('odom', 'velocity'):
+        assert not any(x.header.stamp == msg.header.stamp for x in received[topic])
+    # 状态码在有效性过滤之前发布，仍需到达任务机
+    assert any(x.data == 4 for x in received['status'])
+
+
+@pytest.fixture(scope='module')
+def filtered_bridge():
+    root = '/bridge_filtered_test_{}'.format(os.getpid())
+    context = rclpy.context.Context()
+    rclpy.init(context=context)
+    node = rclpy.create_node('bridge_filtered_test_{}'.format(os.getpid()), context=context)
+    executor = SingleThreadedExecutor(context=context)
+    received = {'odom': [], 'velocity': [], 'status': []}
+    pub = node.create_publisher(Hcinspvatzcb, root + '/input', 10)
+    node.create_subscription(Odometry, root + '/odom', received['odom'].append, 10)
+    node.create_subscription(TwistStamped, root + '/velocity', received['velocity'].append, 10)
+    node.create_subscription(UInt8, root + '/status', received['status'].append, 10)
+    binary = Path(get_package_prefix('chcnav')) / 'lib/chcnav/ChcnavFsdBridge'
+    process = subprocess.Popen([
+        str(binary), '--ros-args', '-r', '__node:=bridge_filtered_under_test',
+        '-p', 'min_gnss_status:=4',
+        '-r', '/chcnav/devpvt:=' + root + '/input',
+        '-r', '/chcnav/odometry:=' + root + '/odom',
+        '-r', '/chcnav/velocity:=' + root + '/velocity',
+        '-r', '/chcnav/gnss_status:=' + root + '/status',
+    ])
+    try:
+        deadline = time.monotonic() + 12.0
+        while pub.get_subscription_count() == 0 and time.monotonic() < deadline:
+            assert process.poll() is None, 'bridge exited before discovery'
+            rclpy.spin_once(node, executor=executor, timeout_sec=0.05)
+        assert pub.get_subscription_count() == 1
+        yield node, pub, received, executor
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        executor.shutdown()
+        node.destroy_node()
+        rclpy.shutdown(context=context)
+
+
+def test_status_is_published_before_min_gnss_filter(filtered_bridge):
+    node, pub, received, executor = filtered_bridge
+    msg = measurement(0, (0, 2, 0), 11)
+    msg.stat = [2, 1]
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and not received['status']:
+        pub.publish(msg)
+        rclpy.spin_once(node, executor=executor, timeout_sec=0.02)
+    assert [m.data for m in received['status']][-1] == 1
+    assert not received['odom']
+    assert not received['velocity']

@@ -25,13 +25,14 @@
 
 
 # ---------- 自定义桥：ChcnavFsdBridge ----------
-# /chcnav/devpvt -> /chcnav/odometry + /chcnav/velocity
+# /chcnav/devpvt -> /chcnav/odometry + /chcnav/velocity + /chcnav/gnss_status
 /chcnav_fsd_bridge:
   ros__parameters:
     # --- 话题名 ---
     input_topic: /chcnav/devpvt            # 输入：厂商驱动解析结果
     odometry_topic: /chcnav/odometry       # 输出：nav_msgs/Odometry（供 FSD 定位 EKF）
     velocity_topic: /chcnav/velocity       # 输出：geometry_msgs/TwistStamped（供 FSD 控制器）
+    gnss_status_topic: /chcnav/gnss_status # 输出：std_msgs/UInt8 原始GNSS状态码（供任务机门控）
 
     # --- 坐标系 ---
     # 本节点不发布 TF；odom -> base_link 由 FSD 的 robot_localization EKF 独占发布
@@ -49,6 +50,7 @@
     # 台架无天线调试可临时设 0
     min_gnss_status: 0
     # 状态0仍发布数据，GNSS状态4门控由FSD任务机负责。
+    # gnss_status话题不受此门槛过滤，始终转发原始状态码。
 
     # --- 安装角标定偏置(deg) ---
     # 桥内自动将设备北向零度 yaw 转成 ENU 东向零度 yaw（+90°）。

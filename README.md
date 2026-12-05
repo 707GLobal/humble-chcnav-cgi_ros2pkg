@@ -4,11 +4,11 @@
 
 - 原厂部分：串口/TCP/UDP/CAN 接入 CGI-410，解析成 ROS2 话题。**源码未改动**，用法见
   [readme/README_ZH.md](readme/README_ZH.md)（原厂文档）与 [docs/CGI-410.md](docs/CGI-410.md)（设备手册）。
-- 自定义部分：把定位结果转成 FSD 需要的 `odometry` / `velocity`，并把运行数据落成可读文本日志。
+- 自定义部分：把定位结果转成 FSD 需要的 `odometry` / `velocity` / `gnss_status`，并把运行数据落成可读文本日志。
 
 ```
 CGI-410 ──串口──> HcMsgParserLaunchNode ──/chcnav/hc_sentence──> HcCgiProtocolProcessNode
-        ──/chcnav/devpvt──> ChcnavFsdBridge ──/chcnav/odometry + /chcnav/velocity──> WUTA-FSD
+        ──/chcnav/devpvt──> ChcnavFsdBridge ──/chcnav/odometry + /chcnav/velocity + /chcnav/gnss_status──> WUTA-FSD
                               └── 旁路订阅 ──> ChcnavDataLogger ──> log/<时间戳>/*.log
 ```
 
@@ -29,7 +29,7 @@ CGI-410 ──串口──> HcMsgParserLaunchNode ──/chcnav/hc_sentence─�
 | 路径 | 说明 |
 | --- | --- |
 | `src/hc_msg_parser_node/`、`src/hc_cgi_protocol_process_node/`、`src/ntrip_server_node/` | 原厂驱动节点（未改动） |
-| `src/chcnav_fsd_bridge/ChcnavFsdBridge.cpp` | **自定义**：devpvt → odometry/velocity |
+| `src/chcnav_fsd_bridge/ChcnavFsdBridge.cpp` | **自定义**：devpvt → odometry/velocity/gnss_status |
 | `src/chcnav_data_logger/ChcnavDataLogger.cpp` | **自定义**：运行期数据文本日志 |
 | `config/chcnav_fsd_bridge.yaml` | **唯一调参入口**（三段参数） |
 | `launch/chcnav_fsd_bridge.launch.py` | 一键起全链路（4 个节点） |
@@ -81,9 +81,10 @@ src/chcnav/scripts/start_chcnav_fsd.sh --dry-run                # 只检查+构�
 
 ```bash
 source install/setup.bash
-ros2 topic hz   /chcnav/devpvt     # 驱动解析输出
-ros2 topic echo /chcnav/odometry   # 给 FSD 的位姿
-ros2 topic echo /chcnav/velocity   # 给 FSD 的车体速度
+ros2 topic hz   /chcnav/devpvt       # 驱动解析输出
+ros2 topic echo /chcnav/odometry     # 给 FSD 的位姿
+ros2 topic echo /chcnav/velocity     # 给 FSD 的车体速度
+ros2 topic echo /chcnav/gnss_status  # 给 FSD 任务机的原始GNSS状态码
 ```
 
 ---
@@ -166,13 +167,16 @@ ros2 launch chcnav demo_1.py     # 单独验证原厂串口链路
 
 ### 5.1 ChcnavFsdBridge
 
-**职责**：订阅厂商 `/chcnav/devpvt`，转成 FSD 需要的两条话题。
+**职责**：订阅厂商 `/chcnav/devpvt`，转成 FSD 需要的标准话题。
 
 | 方向 | 话题 | 类型 |
 | --- | --- | --- |
 | 输入 | `/chcnav/devpvt` | `msg_interfaces/Hcinspvatzcb` |
 | 输出 | `/chcnav/odometry` | `nav_msgs/Odometry` |
 | 输出 | `/chcnav/velocity` | `geometry_msgs/TwistStamped` |
+| 输出 | `/chcnav/gnss_status` | `std_msgs/UInt8` |
+
+`/chcnav/gnss_status` 转发原始 `stat[1]`，不受 `min_gnss_status` 过滤；FSD 任务机据此判断 RTK 固定解（`4`）门控。
 
 **设计约束**
 

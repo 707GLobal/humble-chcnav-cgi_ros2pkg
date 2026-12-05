@@ -2,7 +2,7 @@
 #
 # 一条命令起全链路（RS232 / USB 转串口，与已在设备跑通的 demo_1.py 一致）：
 #   CGI-410 --串口--> HcMsgParserLaunchNode --/chcnav/hc_sentence--> HcCgiProtocolProcessNode
-#           --/chcnav/devpvt--> ChcnavFsdBridge --/chcnav/odometry + /chcnav/velocity--> WUTA-FSD
+#           --/chcnav/devpvt--> ChcnavFsdBridge --/chcnav/odometry + /chcnav/velocity + /chcnav/gnss_status--> WUTA-FSD
 #
 # 前两个节点为厂商驱动，源码未改动，直接复用其可执行文件；
 # 第三、四个为本项目自定义开发节点（src/chcnav_fsd_bridge/、src/chcnav_data_logger/）。
@@ -122,7 +122,7 @@ def _launch_setup(context, *args, **kwargs):
         )],
     )
 
-    # 3. 自定义桥：/chcnav/devpvt -> /chcnav/odometry + /chcnav/velocity
+    # 3. 自定义桥：/chcnav/devpvt -> /chcnav/odometry + /chcnav/velocity + /chcnav/gnss_status
     node_bridge = Node(
         package=PKG,
         executable='ChcnavFsdBridge',

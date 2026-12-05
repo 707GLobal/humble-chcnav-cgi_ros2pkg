@@ -8,8 +8,9 @@
 //                    由厂商 HcCgiProtocolProcessNode 从 INSPVATZCB(0x1201) 协议解析得到，
 //                    本节点直接复用其已解析字段，不重复做协议层解析。
 // 输出：
-//   /chcnav/odometry  nav_msgs/Odometry            局部 ENU 平面位姿 + 车体速度 + 偏航角速度
-//   /chcnav/velocity  geometry_msgs/TwistStamped   车体坐标系速度
+//   /chcnav/odometry      nav_msgs/Odometry            局部 ENU 平面位姿 + 车体速度 + 偏航角速度
+//   /chcnav/velocity      geometry_msgs/TwistStamped   车体坐标系速度
+//   /chcnav/gnss_status   std_msgs/UInt8               原始GNSS状态码，供FSD任务机门控
 //
 // 设计约束（对齐 WUTA-FSD 的 localization_manager/config/ekf.yaml）：
 //   1. frame_id = odom，child_frame_id = base_link；本节点不发布任何 TF，
@@ -28,6 +29,7 @@
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/u_int8.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Vector3.h>
@@ -70,6 +72,8 @@ public:
     input_topic_ = declare_parameter<std::string>("input_topic", "/chcnav/devpvt");
     odometry_topic_ = declare_parameter<std::string>("odometry_topic", "/chcnav/odometry");
     velocity_topic_ = declare_parameter<std::string>("velocity_topic", "/chcnav/velocity");
+    gnss_status_topic_ = declare_parameter<std::string>(
+      "gnss_status_topic", "/chcnav/gnss_status");
     odom_frame_ = declare_parameter<std::string>("odom_frame", "odom");
     base_frame_ = declare_parameter<std::string>("base_frame", "base_link");
 
@@ -92,6 +96,7 @@ public:
 
     odometry_pub_ = create_publisher<nav_msgs::msg::Odometry>(odometry_topic_, 10);
     velocity_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>(velocity_topic_, 10);
+    gnss_status_pub_ = create_publisher<std_msgs::msg::UInt8>(gnss_status_topic_, 10);
 
     devpvt_sub_ = create_subscription<msg_interfaces::msg::Hcinspvatzcb>(
       input_topic_, 10,
@@ -103,9 +108,10 @@ public:
 
     RCLCPP_INFO(
       get_logger(),
-      "Chcnav FSD bridge: %s -> %s / %s (frame %s -> %s, min_gnss_status=%d)",
+      "Chcnav FSD bridge: %s -> %s / %s / %s (frame %s -> %s, min_gnss_status=%d)",
       input_topic_.c_str(), odometry_topic_.c_str(), velocity_topic_.c_str(),
-      odom_frame_.c_str(), base_frame_.c_str(), min_gnss_status_);
+      gnss_status_topic_.c_str(), odom_frame_.c_str(), base_frame_.c_str(),
+      min_gnss_status_);
     RCLCPP_INFO(get_logger(),
       "FSD linear velocity source: ENU rotated into base_link; "
       "ENU yaw = device yaw + 90 deg + yaw_offset_deg (east-zero, CCW).");
@@ -114,6 +120,11 @@ public:
 private:
   void onDevpvt(const msg_interfaces::msg::Hcinspvatzcb::ConstSharedPtr & msg)
   {
+    // 原始状态码先发布：即使低于min_gnss_status或本帧无效，任务机仍需心跳和真实状态
+    std_msgs::msg::UInt8 gnss_status;
+    gnss_status.data = msg->stat[1];
+    gnss_status_pub_->publish(gnss_status);
+
     diagnostics_->add(ins_diag::PVT_RECEIVED);
     diagnostics_->input();
     diagnostics_->gnss(msg->stat[1]);
@@ -301,6 +312,7 @@ private:
   std::string input_topic_;
   std::string odometry_topic_;
   std::string velocity_topic_;
+  std::string gnss_status_topic_;
   std::string odom_frame_;
   std::string base_frame_;
 
@@ -327,6 +339,7 @@ private:
   std::shared_ptr<ins_diag::Recorder> diagnostics_ = std::make_shared<ins_diag::Recorder>("bridge");
   rclcpp::TimerBase::SharedPtr diagnostics_timer_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr velocity_pub_;
+  rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr gnss_status_pub_;
   rclcpp::Subscription<msg_interfaces::msg::Hcinspvatzcb>::SharedPtr devpvt_sub_;
 };
 
